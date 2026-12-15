@@ -28,7 +28,10 @@ def test_idea_file_records_required_quality_gate_lines() -> None:
 
 def test_readme_has_usage_section_and_copy_paste_commands() -> None:
     readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "## Quick start" in readme
     assert "## Usage" in readme
+    assert "## Troubleshooting" in readme
+    assert "search_log" in readme
     for command in (
         "python3 -m pytest -q",
         "python3 examples/stdio_demo.py",
@@ -70,6 +73,18 @@ def test_readme_client_config_is_valid_json() -> None:
     assert server["command"] == "python3"
     assert server["args"][0].endswith("server.py")
     assert "--data-dir" in server["args"]
+
+
+def test_readme_opencode_config_is_valid_json() -> None:
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    block = _json_block_after(readme, "For **opencode**")
+    config = json.loads(block)
+    server = config["mcp"]["genealogy-research-log"]
+    assert server["type"] == "local"
+    command = server["command"]
+    assert command[0] == "python3"
+    assert command[1].endswith("server.py")
+    assert "--data-dir" in command
 
 
 def test_license_is_mit_with_exact_copyright_line() -> None:

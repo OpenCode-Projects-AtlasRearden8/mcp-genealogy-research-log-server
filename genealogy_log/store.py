@@ -24,6 +24,7 @@ from .constants import (
     PRESUMED_DECEASED_AFTER_YEARS,
     PRIORITY_VALUES,
     QUESTION_STATUSES,
+    RECORD_TYPE_FILTERS,
     SCHEMA_VERSION,
     SERVER_NAME,
     SERVER_VERSION,
@@ -36,6 +37,9 @@ from .constants import (
 from .errors import NotFoundError, StorageError, ValidationError
 
 _YEAR_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
+_PRIORITY_RANK = {
+    value: index for index, value in enumerate(PRIORITY_VALUES)
+}
 _MAX_TEXT = 20000
 _MAX_NOTES = 20000
 _MAX_NAME = 200
@@ -195,6 +199,100 @@ def _first_year(text: str) -> int | None:
     if 1 <= year <= 9999:
         return year
     return None
+
+
+def _person_search_terms(
+    person_id: Any, people_by_id: dict[str, dict[str, Any]]
+) -> list[str]:
+    if not isinstance(person_id, str):
+        return []
+    person = people_by_id.get(person_id)
+    if person is None:
+        return []
+    return [person["id"], person["name"], *person["aliases"]]
+
+
+def _record_search_text(
+    record_type: str,
+    record: dict[str, Any],
+    people_by_id: dict[str, dict[str, Any]],
+    sources_by_id: dict[str, dict[str, Any]],
+    events_by_id: dict[str, dict[str, Any]],
+) -> str:
+    if record_type == "people":
+        parts = [
+            record["id"],
+            record["name"],
+            record["sex"],
+            record["notes"],
+            *record["aliases"],
+        ]
+    elif record_type == "events":
+        parts = [
+            record["id"],
+            record["type"],
+            record["date"],
+            record["place"],
+            record["description"],
+            *record["person_ids"],
+        ]
+        for person_id in record["person_ids"]:
+            parts.extend(_person_search_terms(person_id, people_by_id))
+    elif record_type == "sources":
+        parts = [
+            record["id"],
+            record["title"],
+            record["source_type"],
+            record["repository"],
+            record["url"],
+            record["accessed"],
+            record["notes"],
+        ]
+    elif record_type == "citations":
+        parts = [
+            record["id"],
+            record["source_id"],
+            record["target_type"],
+            record["target_id"],
+            record["locator"],
+            record["quote"],
+            record["confidence"],
+            record["notes"],
+        ]
+        source = sources_by_id.get(record["source_id"])
+        if source is not None:
+            parts.append(source["title"])
+        if record["target_type"] == "person":
+            parts.extend(
+                _person_search_terms(record["target_id"], people_by_id)
+            )
+        elif record["target_type"] == "event":
+            event = events_by_id.get(record["target_id"])
+            if event is not None:
+                parts.extend(
+                    [
+                        event["type"],
+                        event["date"],
+                        event["place"],
+                        event["description"],
+                    ]
+                )
+                for person_id in event["person_ids"]:
+                    parts.extend(
+                        _person_search_terms(person_id, people_by_id)
+                    )
+    else:
+        parts = [
+            record["id"],
+            record["question"],
+            record["status"],
+            record["priority"],
+            record["notes"],
+        ]
+        parts.extend(
+            _person_search_terms(record["person_id"], people_by_id)
+        )
+    return "\n".join(parts).casefold()
 
 
 def _first_event_fact(
@@ -578,6 +676,44 @@ class ResearchStore:
         self._save(log)
         return copy.deepcopy(record)
 
+    def search_log(
+        self, query: Any = "", record_type: Any = "all"
+    ) -> dict[str, Any]:
+        log = self._load()
+        cleaned_query = _clean_text(query, "query", max_length=200)
+        needle = cleaned_query.casefold()
+        selected = _clean_enum(
+            record_type, "record_type", RECORD_TYPE_FILTERS, "all"
+        )
+        collections = COLLECTIONS if selected == "all" else (selected,)
+        people_by_id = {person["id"]: person for person in log["people"]}
+        sources_by_id = {source["id"]: source for source in log["sources"]}
+        events_by_id = {event["id"]: event for event in log["events"]}
+        counts: dict[str, int] = {}
+        matches: dict[str, list[dict[str, Any]]] = {}
+        for collection in collections:
+            matched = [
+                copy.deepcopy(record)
+                for record in log[collection]
+                if needle
+                in _record_search_text(
+                    collection,
+                    record,
+                    people_by_id,
+                    sources_by_id,
+                    events_by_id,
+                )
+            ]
+            counts[collection] = len(matched)
+            matches[collection] = matched
+        return {
+            "query": cleaned_query,
+            "record_type": selected,
+            "total": sum(counts.values()),
+            "counts": counts,
+            "records": matches,
+        }
+
     def list_gaps(self, current_year: int | None = None) -> dict[str, Any]:
         if current_year is None:
             current_year = date.today().year
@@ -721,6 +857,14 @@ class ResearchStore:
             for question in log["questions"]
             if question["status"] != "answered"
         ]
+        open_questions.sort(
+            key=lambda question: (
+                _PRIORITY_RANK.get(
+                    question["priority"], len(PRIORITY_VALUES)
+                ),
+                question["id"],
+            )
+        )
         summary = {
             "people": len(log["people"]),
             "events": len(log["events"]),

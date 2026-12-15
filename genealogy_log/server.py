@@ -16,6 +16,7 @@ from .constants import (
     EVENT_TYPES,
     PRIORITY_VALUES,
     QUESTION_STATUSES,
+    RECORD_TYPE_FILTERS,
     SERVER_NAME,
     SERVER_TITLE,
     SERVER_VERSION,
@@ -41,11 +42,17 @@ class JSONRPCError(Exception):
         self.message = message
 
 
-def _person_id_schema(description: str) -> dict[str, Any]:
+def _annotations(
+    *,
+    read_only: bool,
+    destructive: bool = False,
+    idempotent: bool = False,
+) -> dict[str, bool]:
     return {
-        "type": "string",
-        "pattern": "^p-[0-9]{4,}$",
-        "description": description,
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": False,
     }
 
 
@@ -60,6 +67,7 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "add_person",
             "title": "Add person",
+            "annotations": _annotations(read_only=False),
             "description": (
                 "Add a person to the research log. Returns the new person with "
                 "an id such as 'p-0001'. Use that id when adding events, "
@@ -102,6 +110,7 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "add_event",
             "title": "Add event",
+            "annotations": _annotations(read_only=False),
             "description": (
                 "Add a dated event for one or more existing people. Event types "
                 "include birth, death, marriage, census, residence, occupation, "
@@ -152,6 +161,7 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "add_source",
             "title": "Add source",
+            "annotations": _annotations(read_only=False),
             "description": (
                 "Add a source such as a census, vital record, church register, "
                 "newspaper, cemetery listing, oral history, book, or website. "
@@ -199,6 +209,7 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "add_citation",
             "title": "Add citation",
+            "annotations": _annotations(read_only=False),
             "description": (
                 "Attach an existing source to an existing person or event. Both "
                 "the source and the target must already exist. Include a locator "
@@ -249,6 +260,7 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "add_question",
             "title": "Add research question",
+            "annotations": _annotations(read_only=False),
             "description": (
                 "Add a research to-do or open question. Optionally link it to an "
                 "existing person. Track it later with update_question."
@@ -294,6 +306,7 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "update_question",
             "title": "Update research question",
+            "annotations": _annotations(read_only=False, idempotent=True),
             "description": (
                 "Update the status, priority, or notes of an existing research "
                 "question. Provide at least one of status, priority, or notes."
@@ -327,8 +340,40 @@ def _build_tools() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "search_log",
+            "title": "Search research log",
+            "description": (
+                "Read-only search across the current log. Use it at the start "
+                "of a session or before adding citations to find existing ids. "
+                "Matching is case-insensitive over each record's own fields, "
+                "plus linked person names and aliases, linked source titles, "
+                "and linked event details. An empty query returns every record "
+                "in the selected record type. Does not create the data file."
+            ),
+            "annotations": _annotations(read_only=True, idempotent=True),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200,
+                        "description": "Text to find, for example 'Whitfield' or 'Ross County'. Leave empty to list everything.",
+                    },
+                    "record_type": {
+                        "type": "string",
+                        "enum": list(RECORD_TYPE_FILTERS),
+                        "default": "all",
+                        "description": "Collection to search: all, people, events, sources, citations, or questions.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
             "name": "list_gaps",
             "title": "List evidence gaps",
+            "annotations": _annotations(read_only=True, idempotent=True),
             "description": (
                 "Report missing evidence and unanswered research questions. "
                 "Checks for people without citations, people without events, "
@@ -345,6 +390,9 @@ def _build_tools() -> list[dict[str, Any]]:
         {
             "name": "export_gedcom_lite",
             "title": "Export GEDCOM-lite JSON",
+            "annotations": _annotations(
+                read_only=False, destructive=True, idempotent=True
+            ),
             "description": (
                 "Write a self-contained gedcom-lite.json export into the data "
                 "folder and return the document. GEDCOM-lite JSON is a small, "
@@ -486,8 +534,10 @@ class GenealogyMCPServer:
                 "files under the configured --data-dir and nothing is fetched "
                 "from the network. Typical flow: add_person, add_source, "
                 "add_event, add_citation, add_question, update_question, "
-                "list_gaps, export_gedcom_lite. Dates are free-form strings, "
-                "for example 'abt 1842'."
+                "search_log, list_gaps, export_gedcom_lite. Use search_log "
+                "to find existing records and ids before adding citations or "
+                "updating questions. Dates are free-form strings, for example "
+                "'abt 1842'."
             ),
         }
 
@@ -596,6 +646,11 @@ class GenealogyMCPServer:
                     notes=arguments.get("notes"),
                 )
             }
+        if tool_name == "search_log":
+            return self.store.search_log(
+                query=arguments.get("query", ""),
+                record_type=arguments.get("record_type", "all"),
+            )
         if tool_name == "list_gaps":
             return self.store.list_gaps()
         if tool_name == "export_gedcom_lite":

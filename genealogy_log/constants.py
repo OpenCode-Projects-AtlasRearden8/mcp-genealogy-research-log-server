@@ -19,6 +19,7 @@ SUPPORTED_PROTOCOL_VERSIONS = (
 )
 
 COLLECTIONS = ("people", "events", "sources", "citations", "questions")
+RECORD_TYPE_FILTERS = ("all", *COLLECTIONS)
 ID_PREFIXES = {
     "people": "p",
     "events": "e",

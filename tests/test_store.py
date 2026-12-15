@@ -460,27 +460,215 @@ def test_list_gaps_missing_death_uses_110_year_threshold(
     assert missing_birth_ids == []
 
 
-def test_list_gaps_open_questions_exclude_answered(
+def test_list_gaps_open_questions_sorted_by_priority(
     store: ResearchStore,
 ) -> None:
-    open_question = store.add_question("Who were the parents of Elenora?")
-    answered_question = store.add_question("Where was Samuel born?")
-    in_progress = store.add_question(
-        "When did the Whitfields move to Indiana?", status="in_progress"
-    )
     blocked = store.add_question(
         "Did Samuel serve in the Civil War?", status="blocked", priority="low"
     )
+    open_question = store.add_question("Who were the parents of Elenora?")
+    in_progress = store.add_question(
+        "When did the Whitfields move to Indiana?",
+        status="in_progress",
+        priority="high",
+    )
+    answered_question = store.add_question("Where was Samuel born?")
     store.update_question(answered_question["id"], status="answered")
     report = store.list_gaps(current_year=2026)
     assert [item["id"] for item in report["open_questions"]] == [
-        open_question["id"],
         in_progress["id"],
+        open_question["id"],
         blocked["id"],
     ]
     assert report["summary"]["questions"] == 4
     assert report["summary"]["open_questions"] == 3
     assert report["summary"]["gap_count"] == 0
+
+
+def test_search_log_empty_does_not_create_file(store: ResearchStore) -> None:
+    result = store.search_log()
+    assert result == {
+        "query": "",
+        "record_type": "all",
+        "total": 0,
+        "counts": {
+            "people": 0,
+            "events": 0,
+            "sources": 0,
+            "citations": 0,
+            "questions": 0,
+        },
+        "records": {
+            "people": [],
+            "events": [],
+            "sources": [],
+            "citations": [],
+            "questions": [],
+        },
+    }
+    assert not store.log_path.exists()
+
+
+def add_search_fixture(store: ResearchStore) -> dict[str, Any]:
+    elenora = store.add_person(
+        "Elenora Whitfield",
+        sex="female",
+        aliases=["Ellen Whitfield"],
+        notes="Family Bible says born in Ohio.",
+    )
+    samuel = store.add_person(
+        "Samuel Whitfield",
+        sex="male",
+        notes="Moved to Indiana after marriage.",
+    )
+    census_source = store.add_source(
+        "1850 United States Federal Census, Ross County, Ohio",
+        source_type="census",
+        repository="FamilySearch",
+    )
+    birth = store.add_event(
+        "birth",
+        "abt 1842",
+        [elenora["id"]],
+        place="Ross County, Ohio",
+    )
+    census = store.add_event(
+        "census",
+        "1850",
+        [elenora["id"], samuel["id"]],
+        place="Ross County, Ohio",
+        description="Listed as Ellen, age 8.",
+    )
+    citation = store.add_citation(
+        census_source["id"],
+        "event",
+        census["id"],
+        "p. 214, dwelling 118",
+        quote="Ellen Whitfield, age 8, born Ohio",
+    )
+    parents = store.add_question(
+        "Who were the parents of Elenora Whitfield?",
+        person_id=elenora["id"],
+        priority="high",
+    )
+    indiana = store.add_question(
+        "When did Samuel move to Indiana?",
+        person_id=samuel["id"],
+    )
+    return {
+        "people": [elenora, samuel],
+        "events": [birth, census],
+        "sources": [census_source],
+        "citations": [citation],
+        "questions": [parents, indiana],
+    }
+
+
+def test_search_log_matches_fields_and_linked_records(
+    store: ResearchStore,
+) -> None:
+    fixture = add_search_fixture(store)
+    result = store.search_log(query="whitfield")
+    assert result["query"] == "whitfield"
+    assert result["record_type"] == "all"
+    assert result["counts"] == {
+        "people": 2,
+        "events": 2,
+        "sources": 0,
+        "citations": 1,
+        "questions": 2,
+    }
+    assert result["total"] == 7
+    assert result["records"]["people"] == fixture["people"]
+    assert result["records"]["events"] == fixture["events"]
+    assert result["records"]["sources"] == []
+    assert result["records"]["citations"] == fixture["citations"]
+    assert result["records"]["questions"] == fixture["questions"]
+
+    spaced = store.search_log(query="  WHITFIELD  ")
+    assert spaced["query"] == "WHITFIELD"
+    assert spaced["counts"] == result["counts"]
+
+    ross_county = store.search_log(query="ross county")
+    assert ross_county["counts"] == {
+        "people": 0,
+        "events": 2,
+        "sources": 1,
+        "citations": 1,
+        "questions": 0,
+    }
+    assert ross_county["total"] == 4
+
+    indiana = store.search_log(query="indiana")
+    assert indiana["counts"] == {
+        "people": 1,
+        "events": 0,
+        "sources": 0,
+        "citations": 0,
+        "questions": 1,
+    }
+    assert indiana["records"]["people"] == [fixture["people"][1]]
+    assert indiana["records"]["questions"] == [fixture["questions"][1]]
+
+
+def test_search_log_filters_by_record_type(store: ResearchStore) -> None:
+    fixture = add_search_fixture(store)
+    sources_only = store.search_log(query="familysearch", record_type="sources")
+    assert sources_only["record_type"] == "sources"
+    assert sources_only["counts"] == {"sources": 1}
+    assert sources_only["total"] == 1
+    assert list(sources_only["records"]) == ["sources"]
+    assert sources_only["records"]["sources"] == fixture["sources"]
+
+    questions_only = store.search_log(
+        query="parents", record_type="questions"
+    )
+    assert questions_only["counts"] == {"questions": 1}
+    assert questions_only["records"] == {
+        "questions": [fixture["questions"][0]]
+    }
+
+    everything = store.search_log(query="", record_type="people")
+    assert everything["record_type"] == "people"
+    assert everything["counts"] == {"people": 2}
+    assert everything["total"] == 2
+    assert list(everything["records"]) == ["people"]
+
+    no_match = store.search_log(query="nobody-xyz")
+    assert no_match["total"] == 0
+    assert no_match["counts"] == {
+        "people": 0,
+        "events": 0,
+        "sources": 0,
+        "citations": 0,
+        "questions": 0,
+    }
+    assert all(records == [] for records in no_match["records"].values())
+
+
+def test_search_log_returns_copies_and_accepts_defaults(
+    store: ResearchStore,
+) -> None:
+    add_search_fixture(store)
+    before = load_log(store)
+    result = store.search_log(query=None, record_type=None)
+    assert result["query"] == ""
+    assert result["record_type"] == "all"
+    assert result["total"] == 8
+    result["records"]["people"][0]["name"] = "Changed In Memory"
+    assert load_log(store) == before
+
+
+def test_search_log_validation_errors(store: ResearchStore) -> None:
+    with pytest.raises(ValidationError):
+        store.search_log(query="x" * 201)
+    with pytest.raises(ValidationError):
+        store.search_log(query=42)
+    with pytest.raises(ValidationError):
+        store.search_log(record_type="families")
+    with pytest.raises(ValidationError):
+        store.search_log(record_type=7)
+    assert not store.log_path.exists()
 
 
 @pytest.mark.parametrize("year", [0, -1, 10000, "2026", 2026.0, True])

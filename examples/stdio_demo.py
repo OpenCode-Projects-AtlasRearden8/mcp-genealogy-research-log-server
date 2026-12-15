@@ -210,6 +210,17 @@ def run_demo(data_dir: Path) -> list[str]:
             f"Question: {question['id']} [{question['status']}/{question['priority']}] {question['question']}"
         )
 
+        matches = client.call("search_log", {"query": "Whitfield"})
+        match_counts = matches["counts"]
+        lines.append(
+            'Search "Whitfield": '
+            f"people={match_counts['people']}, "
+            f"events={match_counts['events']}, "
+            f"sources={match_counts['sources']}, "
+            f"citations={match_counts['citations']}, "
+            f"questions={match_counts['questions']}"
+        )
+
         report = client.call("list_gaps")
         summary = report["summary"]
         lines.append(

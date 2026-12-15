@@ -55,12 +55,24 @@ def test_tools_list_contract(tmp_path: Path) -> None:
             "add_citation",
             "add_question",
             "update_question",
+            "search_log",
             "list_gaps",
             "export_gedcom_lite",
         ]
         for tool in tools:
             assert tool["description"]
             assert tool["title"]
+            annotations = tool["annotations"]
+            assert set(annotations) == {
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            }
+            assert annotations["openWorldHint"] is False
+            assert isinstance(annotations["readOnlyHint"], bool)
+            assert isinstance(annotations["destructiveHint"], bool)
+            assert isinstance(annotations["idempotentHint"], bool)
             schema = tool["inputSchema"]
             assert schema["type"] == "object"
             assert schema["additionalProperties"] is False
@@ -104,10 +116,30 @@ def test_tools_list_contract(tmp_path: Path) -> None:
         assert update_schema["properties"]["status"]["enum"] == list(
             constants.QUESTION_STATUSES
         )
+        search_schema = by_name["search_log"]["inputSchema"]
+        assert "required" not in search_schema
+        assert search_schema["properties"]["query"]["type"] == "string"
+        assert search_schema["properties"]["record_type"]["enum"] == list(
+            constants.RECORD_TYPE_FILTERS
+        )
         assert by_name["list_gaps"]["inputSchema"]["properties"] == {}
         assert (
             by_name["export_gedcom_lite"]["inputSchema"]["properties"] == {}
         )
+
+        assert by_name["search_log"]["annotations"]["readOnlyHint"] is True
+        assert by_name["list_gaps"]["annotations"]["readOnlyHint"] is True
+        assert by_name["export_gedcom_lite"]["annotations"]["destructiveHint"] is True
+        assert by_name["update_question"]["annotations"]["idempotentHint"] is True
+        for name in (
+            "add_person",
+            "add_event",
+            "add_source",
+            "add_citation",
+            "add_question",
+        ):
+            assert by_name[name]["annotations"]["readOnlyHint"] is False
+            assert by_name[name]["annotations"]["destructiveHint"] is False
 
 
 def test_full_research_workflow_over_stdio(tmp_path: Path) -> None:
@@ -200,6 +232,39 @@ def test_full_research_workflow_over_stdio(tmp_path: Path) -> None:
         )["question"]
         assert updated["status"] == "in_progress"
         assert updated["priority"] == "high"
+
+        search = client.call_tool_data("search_log", {"query": "whitfield"})
+        assert search["query"] == "whitfield"
+        assert search["record_type"] == "all"
+        assert search["total"] == 5
+        assert search["counts"] == {
+            "people": 1,
+            "events": 2,
+            "sources": 0,
+            "citations": 1,
+            "questions": 1,
+        }
+        assert [item["id"] for item in search["records"]["people"]] == [
+            "p-0001"
+        ]
+        assert [item["id"] for item in search["records"]["events"]] == [
+            "e-0001",
+            "e-0002",
+        ]
+        assert [item["id"] for item in search["records"]["citations"]] == [
+            "c-0001"
+        ]
+        assert [item["id"] for item in search["records"]["questions"]] == [
+            "q-0001"
+        ]
+        source_search = client.call_tool_data(
+            "search_log",
+            {"query": "ross county", "record_type": "sources"},
+        )
+        assert source_search["counts"] == {"sources": 1}
+        assert source_search["total"] == 1
+        assert list(source_search["records"]) == ["sources"]
+        assert source_search["records"]["sources"][0]["id"] == "s-0001"
 
         report = client.call_tool_data("list_gaps")
         assert report["summary"] == {
@@ -322,6 +387,17 @@ def test_tool_errors_return_is_error_and_server_stays_alive(
         )
         assert missing_question["isError"] is True
         assert "q-9999" in missing_question["content"][0]["text"]
+
+        bad_search = client.call_tool(
+            "search_log", {"record_type": "families"}
+        )
+        assert bad_search["isError"] is True
+        assert "record_type" in bad_search["content"][0]["text"]
+
+        all_records = client.call_tool_data("search_log")
+        assert all_records["record_type"] == "all"
+        assert all_records["counts"]["people"] == 1
+        assert all_records["counts"]["questions"] == 1
 
         ping = client.request("ping")
         assert ping["result"] == {}
@@ -464,6 +540,7 @@ def test_demo_script_runs_end_to_end() -> None:
         "Genealogy Research Log demo (synthetic data)",
         "Person: p-0001 Elenora Whitfield (female)",
         "Source: s-0001 1850 United States Federal Census, Ross County, Ohio",
+        'Search "Whitfield": people=1, events=2, sources=0, citations=1, questions=1',
         "[missing_death] Elenora Whitfield",
         "[unsourced_event] birth event on abt 1842",
         "research_questions=1",
