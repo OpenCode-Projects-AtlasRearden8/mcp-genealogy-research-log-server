@@ -1,0 +1,15 @@
+[project]
+name = "genealogy-research-log-mcp"
+version = "1.0.0"
+description = "Local-first stdio MCP server for genealogy notes, sources, citations, research questions, gap reports, and GEDCOM-lite JSON export."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Asdale Dynamics, LLC" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "jsonschema>=4.20,<5"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

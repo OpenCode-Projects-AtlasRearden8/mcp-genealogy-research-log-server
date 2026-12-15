@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:asdale-dynamics:genealogy-research-log:schema:1",
+  "title": "Genealogy Research Log",
+  "description": "On-disk research-log.json format used by the Genealogy Research Log MCP server. Version 1 stores people, events, sources, citations, and research questions as one plain JSON document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "people",
+    "events",
+    "sources",
+    "citations",
+    "questions"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "people": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/person"
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/citation"
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/question"
+      }
+    }
+  },
+  "$defs": {
+    "person": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "sex", "aliases", "notes"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^p-[0-9]{4,}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sex": {
+          "enum": ["female", "male", "other", "unknown"]
+        },
+        "aliases": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "date", "place", "description", "person_ids"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^e-[0-9]{4,}$"
+        },
+        "type": {
+          "enum": [
+            "birth",
+            "death",
+            "marriage",
+            "census",
+            "residence",
+            "occupation",
+            "immigration",
+            "military",
+            "burial",
+            "other"
+          ]
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "place": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "person_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^p-[0-9]{4,}$"
+          }
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "source_type",
+        "repository",
+        "url",
+        "accessed",
+        "notes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^s-[0-9]{4,}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "source_type": {
+          "enum": [
+            "census",
+            "vital_record",
+            "church_record",
+            "newspaper",
+            "cemetery",
+            "oral_history",
+            "book",
+            "website",
+            "other"
+          ]
+        },
+        "repository": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2000,
+          "pattern": "^(|https?://\\S+)$"
+        },
+        "accessed": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      }
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source_id",
+        "target_type",
+        "target_id",
+        "locator",
+        "quote",
+        "confidence",
+        "notes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^c-[0-9]{4,}$"
+        },
+        "source_id": {
+          "type": "string",
+          "pattern": "^s-[0-9]{4,}$"
+        },
+        "target_type": {
+          "enum": ["person", "event"]
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[pe]-[0-9]{4,}$"
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "quote": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "confidence": {
+          "enum": ["high", "medium", "low"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target_type": {
+                "const": "person"
+              }
+            },
+            "required": ["target_type"]
+          },
+          "then": {
+            "properties": {
+              "target_id": {
+                "pattern": "^p-[0-9]{4,}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target_type": {
+                "const": "event"
+              }
+            },
+            "required": ["target_type"]
+          },
+          "then": {
+            "properties": {
+              "target_id": {
+                "pattern": "^e-[0-9]{4,}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "question",
+        "person_id",
+        "status",
+        "priority",
+        "notes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^q-[0-9]{4,}$"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "person_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^p-[0-9]{4,}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": ["open", "in_progress", "answered", "blocked"]
+        },
+        "priority": {
+          "enum": ["high", "medium", "low"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      }
+    }
+  }
+}
